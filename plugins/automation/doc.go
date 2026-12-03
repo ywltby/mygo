@@ -14,11 +14,15 @@
 //
 //	import _ "github.com/egoist/mygo/plugins/automation"
 //
-// Then it listens only when the environment variable MYGO_AUTOMATION names
+// By default it listens only when the environment variable MYGO_AUTOMATION names
 // the path of a Unix domain socket, which only the user can open, and
 // answers JSON requests on it, one per line:
 //
 //	MYGO_AUTOMATION=/tmp/app.sock ./app
+//
+// With the mygo_automation_manual build tag, importing the package does
+// not start it. The app validates the endpoint and calls Listen before
+// running the app or opening any windows.
 //
 // Builds without the inspector of native UI (-tags mygo_noinspector, as
 // mygo build makes for release) leave the plugin out: it never listens
