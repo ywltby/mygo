@@ -835,7 +835,12 @@ func (v *view) sync(moved func(cs []change)) bool {
 		v.moveRepls(cs)
 		v.moveBlocks(cs)
 		v.moveLineStyles(cs)
-		v.moveLines(cs)
+		// Scan small batches directly; larger ones can use ordered lookup.
+		if len(cs) > 64 && len(v.lines.m) > 0 {
+			v.moveLinesMany(cs)
+		} else {
+			v.moveLines(cs)
+		}
 		if moved != nil {
 			moved(cs)
 		}
@@ -912,6 +917,73 @@ func (v *view) moveLines(cs []change) {
 		moved[to] = l
 	}
 	v.lines.m = moved
+}
+
+// moveLinesMany is moveLines for a large, ordered batch of changes.
+func (v *view) moveLinesMany(cs []change) {
+	allTokens := v.customHighlighter()
+	first := cs[0].newLine
+	// Dense batches of edits within individual lines can retain the cache
+	// in place. Bound the check by the number of cached layouts so a
+	// large off-screen batch still uses the inexpensive ordered lookup.
+	if len(cs) <= len(v.lines.m) && editsKeepLines(cs) {
+		for _, c := range cs {
+			delete(v.lines.m, c.oldLine)
+		}
+		for n, l := range v.lines.m {
+			l.n = n
+			if n >= first || allTokens {
+				l.exact = false
+			}
+		}
+		return
+	}
+	moved := make(map[int]*lineLayout, len(v.lines.m))
+	for n, l := range v.lines.m {
+		to := n
+		switch {
+		case n < cs[0].oldLine:
+			// Before the batch, the line number is unchanged.
+		case n > cs[len(cs)-1].oldEndLine:
+			c := cs[len(cs)-1]
+			to += c.newEndLine - c.oldEndLine
+		default:
+			// The old end lines are ordered, including ties. Find
+			// the first change that can touch n; the preceding
+			// change carries the cumulative shift.
+			i := 0
+			if n > cs[0].oldEndLine {
+				i = sort.Search(len(cs), func(i int) bool { return cs[i].oldEndLine >= n })
+			}
+			c := cs[i]
+			if n >= c.oldLine {
+				if n != c.oldEndLine || !c.keepsEndLine {
+					continue
+				}
+				to = c.newEndLine
+			} else {
+				c = cs[i-1]
+				to += c.newEndLine - c.oldEndLine
+			}
+		}
+		l.n = to
+		if to >= first || allTokens {
+			l.exact = false
+		}
+		moved[to] = l
+	}
+	v.lines.m = moved
+}
+
+// editsKeepLines reports whether every edit touches just one line and
+// preserves its number. Equal total line counts alone do not suffice.
+func editsKeepLines(cs []change) bool {
+	for _, c := range cs {
+		if c.oldLine != c.oldEndLine || c.oldLine != c.newLine || c.newLine != c.newEndLine || c.keepsEndLine {
+			return false
+		}
+	}
+	return true
 }
 
 // settleLines puts the lines laid out that edits moved where they now
